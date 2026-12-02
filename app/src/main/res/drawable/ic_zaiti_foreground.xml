@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- MUJI-style square stamp frame -->
+    <path
+        android:pathData="M36,28 H72 Q80,28 80,36 V72 Q80,80 72,80 H36 Q28,80 28,72 V36 Q28,28 36,28 Z"
+        android:strokeWidth="2.8"
+        android:strokeColor="#7F0019"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <!-- Minimalist page lines + redo/refresh arc -->
+    <path
+        android:pathData="M41,44 H67 M41,54 H61 M41,64 H55"
+        android:strokeWidth="3.2"
+        android:strokeColor="#7F0019"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M65,61 A6,6 0 1,1 59,67"
+        android:strokeWidth="2.8"
+        android:strokeColor="#7F0019"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>
