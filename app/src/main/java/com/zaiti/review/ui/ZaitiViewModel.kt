@@ -15,6 +15,8 @@ import com.zaiti.review.model.ReviewRating
 import com.zaiti.review.model.Subject
 import com.zaiti.review.ocr.OfflineOcrEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,6 +74,7 @@ class ZaitiViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = QuestionRepository(application)
     private val _uiState = MutableStateFlow(ZaitiUiState())
     val uiState: StateFlow<ZaitiUiState> = _uiState.asStateFlow()
+    private var eraseJob: Job? = null
 
     init {
         loadQuestions()
@@ -200,10 +203,56 @@ class ZaitiViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun rotateRawBitmap() {
+        val raw = _uiState.value.rawBitmap ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true) }
+            val rotated = withContext(Dispatchers.Default) {
+                ImageProcessor.rotate90(raw)
+            }
+            _uiState.update {
+                it.copy(
+                    rawBitmap = rotated,
+                    corners = defaultCorners(),
+                    isProcessing = false
+                )
+            }
+        }
+    }
+
+    fun rotateResultBitmap() {
+        val warped = _uiState.value.warpedBitmap ?: return
+        val erased = _uiState.value.erasedBitmap ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true, statusMessage = "旋轉並重新辨識文字…") }
+            val (rotWarped, rotErased) = withContext(Dispatchers.Default) {
+                ImageProcessor.rotate90(warped) to ImageProcessor.rotate90(erased)
+            }
+            _uiState.update {
+                it.copy(
+                    warpedBitmap = rotWarped,
+                    erasedBitmap = rotErased
+                )
+            }
+            val ocr = OfflineOcrEngine.recognize(rotErased)
+            _uiState.update {
+                it.copy(
+                    isProcessing = false,
+                    draftTitle = ocr.suggestedTitle,
+                    draftSubject = ocr.suggestedSubject,
+                    draftOcrText = ocr.text,
+                    statusMessage = null
+                )
+            }
+        }
+    }
+
     fun updateEraseOptions(options: InkEraseOptions) {
         val warped = _uiState.value.warpedBitmap ?: return
         _uiState.update { it.copy(eraseOptions = options) }
-        viewModelScope.launch {
+        eraseJob?.cancel()
+        eraseJob = viewModelScope.launch {
+            delay(60)
             val erased = withContext(Dispatchers.Default) {
                 ImageProcessor.eraseHandwriting(warped, options)
             }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,9 +44,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +71,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +85,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -88,6 +94,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.zaiti.review.image.InkEraseOptions
 import com.zaiti.review.model.QuestionItem
@@ -106,6 +114,7 @@ fun ZaitiScreen(viewModel: ZaitiViewModel) {
     var showSplash by remember { mutableStateOf(true) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var detailItem by remember { mutableStateOf<QuestionItem?>(null) }
+    var zoomedImage by remember { mutableStateOf<Any?>(null) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -179,6 +188,8 @@ fun ZaitiScreen(viewModel: ZaitiViewModel) {
                     },
                     onLaunchGallery = { galleryLauncher.launch("image/*") },
                     onUpdateCorner = viewModel::updateCorner,
+                    onRotateRaw = viewModel::rotateRawBitmap,
+                    onRotateResult = viewModel::rotateResultBitmap,
                     onApplyCropAndErase = viewModel::applyCropAndErase,
                     onResetToCrop = viewModel::resetToCrop,
                     onClearDraft = viewModel::clearDraft,
@@ -186,6 +197,7 @@ fun ZaitiScreen(viewModel: ZaitiViewModel) {
                     onTitleChange = viewModel::updateDraftTitle,
                     onSubjectChange = viewModel::updateDraftSubject,
                     onNoteChange = viewModel::updateDraftNote,
+                    onZoomBitmap = { zoomedImage = it },
                     onSave = viewModel::saveDraftQuestion
                 )
                 else -> ReviewTab(
@@ -194,6 +206,7 @@ fun ZaitiScreen(viewModel: ZaitiViewModel) {
                     practiceAll = state.practiceAllInReview,
                     onTogglePracticeAll = viewModel::setPracticeAllInReview,
                     onSubmitReview = viewModel::submitReview,
+                    onZoomFile = { zoomedImage = it },
                     onGoScan = { viewModel.selectTab(1) }
                 )
             }
@@ -203,11 +216,19 @@ fun ZaitiScreen(viewModel: ZaitiViewModel) {
     detailItem?.let { item ->
         QuestionDetailDialog(
             item = item,
+            onZoomFile = { zoomedImage = it },
             onDelete = {
                 viewModel.deleteQuestion(item.id)
                 detailItem = null
             },
             onDismiss = { detailItem = null }
+        )
+    }
+
+    zoomedImage?.let { source ->
+        ZoomableImageDialog(
+            imageSource = source,
+            onDismiss = { zoomedImage = null }
         )
     }
 
@@ -550,6 +571,8 @@ private fun ScanWorkbenchTab(
     onLaunchCamera: () -> Unit,
     onLaunchGallery: () -> Unit,
     onUpdateCorner: (Int, PointF) -> Unit,
+    onRotateRaw: () -> Unit,
+    onRotateResult: () -> Unit,
     onApplyCropAndErase: () -> Unit,
     onResetToCrop: () -> Unit,
     onClearDraft: () -> Unit,
@@ -557,6 +580,7 @@ private fun ScanWorkbenchTab(
     onTitleChange: (String) -> Unit,
     onSubjectChange: (Subject) -> Unit,
     onNoteChange: (String) -> Unit,
+    onZoomBitmap: (Bitmap) -> Unit,
     onSave: () -> Unit
 ) {
     if (state.rawBitmap == null) {
@@ -609,12 +633,32 @@ private fun ScanWorkbenchTab(
 
     if (state.erasedBitmap == null) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = "拖曳四個紅點框選題目範圍（自動拉直）",
-                color = ZaitiColors.InkSecondary,
-                fontSize = 12.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "拖曳四個紅點框選題目（先轉正文字再裁切）",
+                    color = ZaitiColors.InkSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onRotateRaw,
+                    enabled = !state.isProcessing
+                ) {
+                    Icon(
+                        Icons.Outlined.RotateRight,
+                        contentDescription = "旋轉 90°",
+                        tint = ZaitiColors.MujiRed,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("旋轉 90°", color = ZaitiColors.MujiRed, fontSize = 12.sp)
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -686,8 +730,30 @@ private fun ScanWorkbenchTab(
                 bitmap = displayBmp.asImageBitmap(),
                 contentDescription = "預覽",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().padding(6.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable { onZoomBitmap(displayBmp) }
+                    .padding(6.dp)
             )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
+                    .clickable { onZoomBitmap(displayBmp) }
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.ZoomIn,
+                        contentDescription = "放大",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("點擊放大", color = Color.White, fontSize = 10.sp)
+                }
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -707,7 +773,13 @@ private fun ScanWorkbenchTab(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             FilterChip(
                 selected = state.eraseOptions.eraseRed,
                 onClick = {
@@ -730,7 +802,19 @@ private fun ScanWorkbenchTab(
                     selectedLabelColor = ZaitiColors.MujiRed
                 )
             )
-            Spacer(modifier = Modifier.weight(1f))
+            TextButton(
+                onClick = onRotateResult,
+                enabled = !state.isProcessing
+            ) {
+                Icon(
+                    Icons.Outlined.RotateRight,
+                    contentDescription = "旋轉",
+                    tint = ZaitiColors.MujiRed,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text("轉正", color = ZaitiColors.MujiRed, fontSize = 12.sp)
+            }
             TextButton(onClick = onResetToCrop) {
                 Text("重新框選", color = ZaitiColors.InkSecondary, fontSize = 12.sp)
             }
@@ -833,9 +917,11 @@ private fun PerspectiveCropCanvas(
     onUpdateCorner: (Int, PointF) -> Unit
 ) {
     val ratio = bitmap.width.toFloat() / max(1, bitmap.height).toFloat()
-    var activeIndex by remember { mutableStateOf(-1) }
+    var draggingIndex by remember { mutableStateOf(-1) }
+    val currentCorners by rememberUpdatedState(corners)
+    val currentOnUpdate by rememberUpdatedState(onUpdateCorner)
     val density = LocalDensity.current
-    val hitRadiusPx = with(density) { 36.dp.toPx() }
+    val hitRadiusPx = with(density) { 56.dp.toPx() }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -855,12 +941,13 @@ private fun PerspectiveCropCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(corners) {
+                .pointerInput(wPx, hPx) {
+                    var activeIdx = -1
                     detectDragGestures(
                         onDragStart = { offset ->
                             var bestIdx = -1
                             var bestDist = Float.MAX_VALUE
-                            corners.forEachIndexed { idx, pt ->
+                            currentCorners.forEachIndexed { idx, pt ->
                                 val dx = pt.x * wPx - offset.x
                                 val dy = pt.y * hPx - offset.y
                                 val dist = hypot(dx, dy)
@@ -869,20 +956,26 @@ private fun PerspectiveCropCanvas(
                                     bestIdx = idx
                                 }
                             }
-                            activeIndex = bestIdx
+                            activeIdx = bestIdx
+                            draggingIndex = bestIdx
                         },
-                        onDragEnd = { activeIndex = -1 },
-                        onDragCancel = { activeIndex = -1 },
-                        onDrag = { change, dragAmount ->
+                        onDragEnd = {
+                            activeIdx = -1
+                            draggingIndex = -1
+                        },
+                        onDragCancel = {
+                            activeIdx = -1
+                            draggingIndex = -1
+                        },
+                        onDrag = { change, _ ->
                             change.consume()
-                            val idx = activeIndex
-                            if (idx in corners.indices) {
-                                val cur = corners[idx]
-                                onUpdateCorner(
+                            val idx = activeIdx
+                            if (idx in currentCorners.indices) {
+                                currentOnUpdate(
                                     idx,
                                     PointF(
-                                        cur.x + dragAmount.x / wPx,
-                                        cur.y + dragAmount.y / hPx
+                                        change.position.x / wPx,
+                                        change.position.y / hPx
                                     )
                                 )
                             }
@@ -907,9 +1000,25 @@ private fun PerspectiveCropCanvas(
                 color = ZaitiColors.MujiRed,
                 style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
-            pts.forEach { p ->
-                drawCircle(color = Color.White, radius = 10.dp.toPx(), center = p)
-                drawCircle(color = ZaitiColors.MujiRed, radius = 7.dp.toPx(), center = p)
+            pts.forEachIndexed { idx, p ->
+                val isDragging = idx == draggingIndex
+                if (isDragging) {
+                    drawCircle(
+                        color = ZaitiColors.MujiRed.copy(alpha = 0.25f),
+                        radius = 22.dp.toPx(),
+                        center = p
+                    )
+                }
+                drawCircle(
+                    color = Color.White,
+                    radius = if (isDragging) 13.dp.toPx() else 11.dp.toPx(),
+                    center = p
+                )
+                drawCircle(
+                    color = ZaitiColors.MujiRed,
+                    radius = if (isDragging) 9.dp.toPx() else 7.5.dp.toPx(),
+                    center = p
+                )
             }
         }
     }
@@ -922,6 +1031,7 @@ private fun ReviewTab(
     practiceAll: Boolean,
     onTogglePracticeAll: (Boolean) -> Unit,
     onSubmitReview: (String, ReviewRating) -> Unit,
+    onZoomFile: (File) -> Unit,
     onGoScan: () -> Unit
 ) {
     val activeList = if (practiceAll) allQuestions else dueQuestions
@@ -1018,14 +1128,29 @@ private fun ReviewTab(
                 fontWeight = FontWeight.Medium
             )
             Spacer(modifier = Modifier.height(8.dp))
-            AsyncImage(
-                model = File(if (showAnswer) current.originalImagePath else current.cleanImagePath),
-                contentDescription = current.title,
-                contentScale = ContentScale.Fit,
+            val displayFile = File(if (showAnswer) current.originalImagePath else current.cleanImagePath)
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-            )
+                    .clickable { onZoomFile(displayFile) }
+            ) {
+                AsyncImage(
+                    model = displayFile,
+                    contentDescription = current.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                ) {
+                    Text("點擊放大", color = Color.White, fontSize = 10.sp)
+                }
+            }
             if (showAnswer && current.noteText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(
@@ -1090,6 +1215,7 @@ private fun ReviewTab(
 @Composable
 private fun QuestionDetailDialog(
     item: QuestionItem,
+    onZoomFile: (File) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1125,15 +1251,30 @@ private fun QuestionDetailDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                AsyncImage(
-                    model = File(if (showOriginal) item.originalImagePath else item.cleanImagePath),
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Fit,
+                val detailFile = File(if (showOriginal) item.originalImagePath else item.cleanImagePath)
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(220.dp)
                         .background(ZaitiColors.PaperBg, RoundedCornerShape(3.dp))
-                )
+                        .clickable { onZoomFile(detailFile) }
+                ) {
+                    AsyncImage(
+                        model = detailFile,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(3.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Text("點擊放大", color = Color.White, fontSize = 10.sp)
+                    }
+                }
                 OutlinedButton(
                     onClick = { showOriginal = !showOriginal },
                     shape = RoundedCornerShape(3.dp),
@@ -1159,4 +1300,100 @@ private fun QuestionDetailDialog(
             }
         }
     )
+}
+
+@Composable
+private fun ZoomableImageDialog(
+    imageSource: Any,
+    onDismiss: () -> Unit
+) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.94f))
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val newScale = (scale * zoom).coerceIn(1f, 5f)
+                        scale = newScale
+                        offset = if (newScale > 1f) {
+                            Offset(offset.x + pan.x, offset.y + pan.y)
+                        } else {
+                            Offset.Zero
+                        }
+                    }
+                }
+        ) {
+            val imageModifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offset.x,
+                    translationY = offset.y
+                )
+
+            when (imageSource) {
+                is Bitmap -> Image(
+                    bitmap = imageSource.asImageBitmap(),
+                    contentDescription = "放大檢視",
+                    contentScale = ContentScale.Fit,
+                    modifier = imageModifier
+                )
+                is File -> AsyncImage(
+                    model = imageSource,
+                    contentDescription = "放大檢視",
+                    contentScale = ContentScale.Fit,
+                    modifier = imageModifier
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (scale > 1.05f) {
+                    TextButton(
+                        onClick = {
+                            scale = 1f
+                            offset = Offset.Zero
+                        }
+                    ) {
+                        Text("重設縮放", color = Color.White, fontSize = 13.sp)
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .background(Color.White.copy(alpha = 0.16f), CircleShape)
+                ) {
+                    Icon(
+                        Icons.Outlined.Close,
+                        contentDescription = "關閉",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            Text(
+                text = "雙指縮放與拖曳檢視（${String.format("%.1f", scale)}x）",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 20.dp)
+            )
+        }
+    }
 }
