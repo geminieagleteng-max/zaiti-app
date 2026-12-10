@@ -42,10 +42,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Search
@@ -90,6 +92,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -115,6 +119,7 @@ fun ZaitiScreen(viewModel: ZaitiViewModel) {
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var detailItem by remember { mutableStateOf<QuestionItem?>(null) }
     var zoomedImage by remember { mutableStateOf<Any?>(null) }
+    var showAiSettings by remember { mutableStateOf(false) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -145,7 +150,11 @@ fun ZaitiScreen(viewModel: ZaitiViewModel) {
                 .padding(horizontal = 20.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
-            ZaitiHeader(dueCount = state.dueQuestions.size)
+            ZaitiHeader(
+                dueCount = state.dueQuestions.size,
+                hasAiKey = state.hasAiKey,
+                onOpenAiSettings = { showAiSettings = true }
+            )
             Spacer(modifier = Modifier.height(10.dp))
 
             ZaitiTabSwitcher(
@@ -197,6 +206,15 @@ fun ZaitiScreen(viewModel: ZaitiViewModel) {
                     onTitleChange = viewModel::updateDraftTitle,
                     onSubjectChange = viewModel::updateDraftSubject,
                     onNoteChange = viewModel::updateDraftNote,
+                    onAiHintChange = viewModel::updateDraftAiHint,
+                    onAiExplanationChange = viewModel::updateDraftAiExplanation,
+                    onAnalyzeWithAi = {
+                        if (state.hasAiKey) {
+                            viewModel.analyzeDraftWithAi()
+                        } else {
+                            showAiSettings = true
+                        }
+                    },
                     onZoomBitmap = { zoomedImage = it },
                     onSave = viewModel::saveDraftQuestion
                 )
@@ -216,12 +234,35 @@ fun ZaitiScreen(viewModel: ZaitiViewModel) {
     detailItem?.let { item ->
         QuestionDetailDialog(
             item = item,
+            isAiLoading = state.isAiLoading,
+            hasAiKey = state.hasAiKey,
+            onAnalyzeWithAi = {
+                if (state.hasAiKey) {
+                    viewModel.analyzeSavedQuestionWithAi(item) { updated ->
+                        detailItem = updated
+                    }
+                } else {
+                    showAiSettings = true
+                }
+            },
             onZoomFile = { zoomedImage = it },
             onDelete = {
                 viewModel.deleteQuestion(item.id)
                 detailItem = null
             },
             onDismiss = { detailItem = null }
+        )
+    }
+
+    if (showAiSettings) {
+        AiSettingsDialog(
+            initialApiKey = state.geminiApiKey,
+            initialModel = state.geminiModel,
+            onSave = { key, model ->
+                viewModel.saveAiSettings(key, model)
+                showAiSettings = false
+            },
+            onDismiss = { showAiSettings = false }
         )
     }
 
@@ -301,7 +342,11 @@ private fun ZaitiSplashOverlay(onFinished: () -> Unit) {
 }
 
 @Composable
-private fun ZaitiHeader(dueCount: Int) {
+private fun ZaitiHeader(
+    dueCount: Int,
+    hasAiKey: Boolean,
+    onOpenAiSettings: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -330,7 +375,7 @@ private fun ZaitiHeader(dueCount: Int) {
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 1.sp
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "ZAITI",
                 color = ZaitiColors.InkMuted,
@@ -338,20 +383,54 @@ private fun ZaitiHeader(dueCount: Int) {
                 letterSpacing = 1.5.sp
             )
         }
-        Box(
-            modifier = Modifier
-                .background(
-                    if (dueCount > 0) ZaitiColors.MujiRedSoft else ZaitiColors.SoftSurface,
-                    RoundedCornerShape(3.dp)
-                )
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = if (dueCount > 0) "今日待複習 $dueCount 題" else "今日已清空",
-                color = if (dueCount > 0) ZaitiColors.MujiRed else ZaitiColors.InkSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
-            )
+            Row(
+                modifier = Modifier
+                    .background(
+                        if (hasAiKey) ZaitiColors.MujiRedSoft else ZaitiColors.SoftSurface,
+                        RoundedCornerShape(3.dp)
+                    )
+                    .border(
+                        1.dp,
+                        if (hasAiKey) ZaitiColors.MujiRed.copy(alpha = 0.25f) else ZaitiColors.Hairline,
+                        RoundedCornerShape(3.dp)
+                    )
+                    .clickable { onOpenAiSettings() }
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = "AI 設定",
+                    tint = if (hasAiKey) ZaitiColors.MujiRed else ZaitiColors.InkSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = if (hasAiKey) "AI" else "AI 設定",
+                    color = if (hasAiKey) ZaitiColors.MujiRed else ZaitiColors.InkSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .background(
+                        if (dueCount > 0) ZaitiColors.MujiRedSoft else ZaitiColors.SoftSurface,
+                        RoundedCornerShape(3.dp)
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (dueCount > 0) "待複習 $dueCount" else "已清空",
+                    color = if (dueCount > 0) ZaitiColors.MujiRed else ZaitiColors.InkSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }
@@ -580,6 +659,9 @@ private fun ScanWorkbenchTab(
     onTitleChange: (String) -> Unit,
     onSubjectChange: (Subject) -> Unit,
     onNoteChange: (String) -> Unit,
+    onAiHintChange: (String) -> Unit,
+    onAiExplanationChange: (String) -> Unit,
+    onAnalyzeWithAi: () -> Unit,
     onZoomBitmap: (Bitmap) -> Unit,
     onSave: () -> Unit
 ) {
@@ -859,10 +941,44 @@ private fun ScanWorkbenchTab(
             )
         }
 
+        OutlinedButton(
+            onClick = onAnalyzeWithAi,
+            enabled = !state.isAiLoading && !state.isProcessing,
+            shape = RoundedCornerShape(4.dp),
+            border = BorderStroke(1.dp, ZaitiColors.MujiRed),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+        ) {
+            if (state.isAiLoading) {
+                CircularProgressIndicator(
+                    color = ZaitiColors.MujiRed,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("AI 精準讀題與撰寫詳解中…", color = ZaitiColors.MujiRed, fontSize = 13.sp)
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = ZaitiColors.MujiRed,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (state.hasAiKey) "AI 精準讀題・產生提示與詳解" else "設定 Gemini API Key 啟用 AI 讀題與詳解",
+                    color = ZaitiColors.MujiRed,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
         OutlinedTextField(
             value = state.draftTitle,
             onValueChange = onTitleChange,
-            label = { Text("題目標題（OCR 自動帶入）") },
+            label = { Text("題目標題（OCR / AI 自動帶入）") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -886,10 +1002,29 @@ private fun ScanWorkbenchTab(
             }
         }
 
+        if (state.draftAiHint.isNotBlank() || state.draftAiExplanation.isNotBlank()) {
+            OutlinedTextField(
+                value = state.draftAiHint,
+                onValueChange = onAiHintChange,
+                label = { Text("AI 解題提示（複習卡正面偷看用）") },
+                minLines = 1,
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = state.draftAiExplanation,
+                onValueChange = onAiExplanationChange,
+                label = { Text("AI 分步詳解與錯因") },
+                minLines = 3,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         OutlinedTextField(
             value = state.draftNote,
             onValueChange = onNoteChange,
-            label = { Text("訂正筆記／解題提醒（選填）") },
+            label = { Text("個人訂正筆記／提醒（選填）") },
             minLines = 2,
             maxLines = 4,
             modifier = Modifier.fillMaxWidth()
@@ -897,7 +1032,7 @@ private fun ScanWorkbenchTab(
 
         Button(
             onClick = onSave,
-            enabled = !state.isProcessing,
+            enabled = !state.isProcessing && !state.isAiLoading,
             colors = ButtonDefaults.buttonColors(containerColor = ZaitiColors.MujiRed),
             shape = RoundedCornerShape(4.dp),
             modifier = Modifier
@@ -1081,6 +1216,10 @@ private fun ReviewTab(
     }
 
     val current = activeList.first()
+    var showHint by remember(current.id) { mutableStateOf(false) }
+    LaunchedEffect(current.id) {
+        showAnswer = false
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1151,19 +1290,69 @@ private fun ReviewTab(
                     Text("點擊放大", color = Color.White, fontSize = 10.sp)
                 }
             }
-            if (showAnswer && current.noteText.isNotBlank()) {
+            if (!showAnswer && current.aiHint.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Box(
+                if (showHint) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ZaitiColors.MujiRedSoft, RoundedCornerShape(3.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "💡 提示：${current.aiHint}",
+                            color = ZaitiColors.MujiRed,
+                            fontSize = 12.sp
+                        )
+                    }
+                } else {
+                    TextButton(
+                        onClick = { showHint = true },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lightbulb,
+                            contentDescription = null,
+                            tint = ZaitiColors.MujiRed,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("卡住了？偷看 AI 解題提示", color = ZaitiColors.MujiRed, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (showAnswer && (current.noteText.isNotBlank() || current.aiExplanation.isNotBlank())) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(140.dp)
                         .background(ZaitiColors.PaperBg, RoundedCornerShape(3.dp))
-                        .padding(10.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "筆記：${current.noteText}",
-                        color = ZaitiColors.InkPrimary,
-                        fontSize = 12.sp
-                    )
+                    if (current.aiExplanation.isNotBlank()) {
+                        Text(
+                            text = "✨ AI 詳解與錯因",
+                            color = ZaitiColors.MujiRed,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = current.aiExplanation,
+                            color = ZaitiColors.InkPrimary,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
+                        )
+                    }
+                    if (current.noteText.isNotBlank()) {
+                        Text(
+                            text = "筆記：${current.noteText}",
+                            color = ZaitiColors.InkSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -1215,6 +1404,9 @@ private fun ReviewTab(
 @Composable
 private fun QuestionDetailDialog(
     item: QuestionItem,
+    isAiLoading: Boolean,
+    hasAiKey: Boolean,
+    onAnalyzeWithAi: () -> Unit,
     onZoomFile: (File) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
@@ -1286,11 +1478,82 @@ private fun QuestionDetailDialog(
                         fontSize = 12.sp
                     )
                 }
+                OutlinedButton(
+                    onClick = onAnalyzeWithAi,
+                    enabled = !isAiLoading,
+                    shape = RoundedCornerShape(3.dp),
+                    border = BorderStroke(1.dp, ZaitiColors.MujiRed),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isAiLoading) {
+                        CircularProgressIndicator(
+                            color = ZaitiColors.MujiRed,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("AI 讀題與解析中…", color = ZaitiColors.MujiRed, fontSize = 12.sp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = ZaitiColors.MujiRed,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = when {
+                                !hasAiKey -> "設定 Gemini Key 啟用 AI 讀題與詳解"
+                                item.aiExplanation.isNotBlank() -> "重新用 AI 讀題與解析"
+                                else -> "AI 精準讀題・產生提示與詳解"
+                            },
+                            color = ZaitiColors.MujiRed,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                if (item.aiHint.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ZaitiColors.MujiRedSoft, RoundedCornerShape(3.dp))
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = "💡 解題提示：${item.aiHint}",
+                            color = ZaitiColors.MujiRed,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                if (item.aiExplanation.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ZaitiColors.PaperBg, RoundedCornerShape(3.dp))
+                            .padding(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "✨ AI 分步詳解與錯因",
+                                color = ZaitiColors.MujiRed,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = item.aiExplanation,
+                                color = ZaitiColors.InkPrimary,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
+                }
                 if (item.noteText.isNotBlank()) {
                     Text("筆記：${item.noteText}", color = ZaitiColors.InkPrimary, fontSize = 12.sp)
                 }
                 if (item.ocrText.isNotBlank()) {
-                    Text("OCR 辨識文字：\n${item.ocrText}", color = ZaitiColors.InkSecondary, fontSize = 11.sp)
+                    Text("辨識題目文字：\n${item.ocrText}", color = ZaitiColors.InkSecondary, fontSize = 11.sp)
                 }
             }
         },
@@ -1396,4 +1659,84 @@ private fun ZoomableImageDialog(
             )
         }
     }
+}
+
+@Composable
+private fun AiSettingsDialog(
+    initialApiKey: String,
+    initialModel: String,
+    onSave: (String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var apiKey by remember(initialApiKey) { mutableStateOf(initialApiKey) }
+    var model by remember(initialModel) { mutableStateOf(initialModel) }
+    var showKey by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ZaitiColors.CardBg,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = ZaitiColors.MujiRed,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Gemini AI 家教設定",
+                    color = ZaitiColors.InkPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "請到 Google AI Studio（aistudio.google.com）免費建立 Gemini API Key 並貼上。金鑰僅儲存在你的手機本機，未填寫時 App 仍可完全離線運作。",
+                    color = ZaitiColors.InkSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text("Gemini API Key") },
+                    placeholder = { Text("AIzaSy...", fontSize = 12.sp) },
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showKey = !showKey }) {
+                            Text(if (showKey) "隱藏" else "顯示", fontSize = 11.sp, color = ZaitiColors.InkSecondary)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text("模型名稱") },
+                    placeholder = { Text("gemini-2.5-flash", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(apiKey, model) },
+                colors = ButtonDefaults.buttonColors(containerColor = ZaitiColors.MujiRed),
+                shape = RoundedCornerShape(3.dp)
+            ) {
+                Text("儲存設定", color = Color.White, fontSize = 13.sp)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = ZaitiColors.InkSecondary)
+            }
+        }
+    )
 }

@@ -39,6 +39,8 @@ class QuestionRepository(context: Context) {
                     title = obj.optString("title", "未命名錯題"),
                     ocrText = obj.optString("ocrText", ""),
                     noteText = obj.optString("noteText", ""),
+                    aiHint = obj.optString("aiHint", ""),
+                    aiExplanation = obj.optString("aiExplanation", ""),
                     cleanImagePath = obj.optString("cleanImagePath", ""),
                     originalImagePath = obj.optString("originalImagePath", ""),
                     createdAtMs = obj.optLong("createdAtMs", 0L),
@@ -61,6 +63,8 @@ class QuestionRepository(context: Context) {
                     put("title", item.title)
                     put("ocrText", item.ocrText)
                     put("noteText", item.noteText)
+                    put("aiHint", item.aiHint)
+                    put("aiExplanation", item.aiExplanation)
                     put("cleanImagePath", item.cleanImagePath)
                     put("originalImagePath", item.originalImagePath)
                     put("createdAtMs", item.createdAtMs)
@@ -78,6 +82,8 @@ class QuestionRepository(context: Context) {
         title: String,
         ocrText: String,
         noteText: String,
+        aiHint: String = "",
+        aiExplanation: String = "",
         cleanBitmap: Bitmap,
         originalBitmap: Bitmap
     ): QuestionItem = withContext(Dispatchers.IO) {
@@ -99,6 +105,8 @@ class QuestionRepository(context: Context) {
             title = title.ifBlank { "未命名錯題" },
             ocrText = ocrText,
             noteText = noteText,
+            aiHint = aiHint,
+            aiExplanation = aiExplanation,
             cleanImagePath = cleanFile.absolutePath,
             originalImagePath = origFile.absolutePath,
             createdAtMs = now,
@@ -111,6 +119,31 @@ class QuestionRepository(context: Context) {
         current.add(0, newItem)
         saveAllSync(current)
         newItem
+    }
+
+    suspend fun updateQuestionAi(
+        id: String,
+        subject: Subject,
+        title: String,
+        ocrText: String,
+        aiHint: String,
+        aiExplanation: String
+    ): List<QuestionItem> = withContext(Dispatchers.IO) {
+        val current = loadAll().map { item ->
+            if (item.id != id) {
+                item
+            } else {
+                item.copy(
+                    subject = subject,
+                    title = title.ifBlank { item.title },
+                    ocrText = ocrText.ifBlank { item.ocrText },
+                    aiHint = aiHint,
+                    aiExplanation = aiExplanation
+                )
+            }
+        }
+        saveAllSync(current)
+        current
     }
 
     suspend fun applyReview(id: String, rating: ReviewRating): List<QuestionItem> =

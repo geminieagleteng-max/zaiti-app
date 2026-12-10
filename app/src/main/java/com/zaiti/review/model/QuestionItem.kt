@@ -21,6 +21,8 @@ data class QuestionItem(
     val title: String,
     val ocrText: String,
     val noteText: String,
+    val aiHint: String = "",
+    val aiExplanation: String = "",
     val cleanImagePath: String,
     val originalImagePath: String,
     val createdAtMs: Long,

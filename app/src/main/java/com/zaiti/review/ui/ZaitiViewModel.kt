@@ -2,11 +2,14 @@ package com.zaiti.review.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.PointF
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.zaiti.review.ai.AiSettingsStore
+import com.zaiti.review.ai.GeminiClient
 import com.zaiti.review.data.QuestionRepository
 import com.zaiti.review.image.ImageProcessor
 import com.zaiti.review.image.InkEraseOptions
@@ -39,12 +42,18 @@ data class ZaitiUiState(
     val erasedBitmap: Bitmap? = null,
     val eraseOptions: InkEraseOptions = InkEraseOptions(),
     val isProcessing: Boolean = false,
+    val isAiLoading: Boolean = false,
     val draftTitle: String = "",
     val draftSubject: Subject = Subject.OTHER,
     val draftOcrText: String = "",
     val draftNote: String = "",
+    val draftAiHint: String = "",
+    val draftAiExplanation: String = "",
+    val geminiApiKey: String = "",
+    val geminiModel: String = AiSettingsStore.DEFAULT_MODEL,
     val statusMessage: String? = null
 ) {
+    val hasAiKey: Boolean get() = geminiApiKey.isNotBlank()
     val filteredQuestions: List<QuestionItem>
         get() = questions.filter { item ->
             val matchSubject = subjectFilter == null || item.subject == subjectFilter
@@ -72,12 +81,29 @@ private fun defaultCorners() = listOf(
 
 class ZaitiViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = QuestionRepository(application)
-    private val _uiState = MutableStateFlow(ZaitiUiState())
+    private val aiSettings = AiSettingsStore(application)
+    private val _uiState = MutableStateFlow(
+        ZaitiUiState(
+            geminiApiKey = aiSettings.getApiKey(),
+            geminiModel = aiSettings.getModel()
+        )
+    )
     val uiState: StateFlow<ZaitiUiState> = _uiState.asStateFlow()
     private var eraseJob: Job? = null
 
     init {
         loadQuestions()
+    }
+
+    fun saveAiSettings(apiKey: String, model: String) {
+        aiSettings.save(apiKey, model)
+        _uiState.update {
+            it.copy(
+                geminiApiKey = aiSettings.getApiKey(),
+                geminiModel = aiSettings.getModel(),
+                statusMessage = if (apiKey.isNotBlank()) "已儲存 Gemini AI 設定" else "已清除 API Key（維持離線模式）"
+            )
+        }
     }
 
     fun loadQuestions() {
@@ -132,6 +158,8 @@ class ZaitiViewModel(application: Application) : AndroidViewModel(application) {
                         draftTitle = "",
                         draftOcrText = "",
                         draftNote = "",
+                        draftAiHint = "",
+                        draftAiExplanation = "",
                         statusMessage = null
                     )
                 }
@@ -167,6 +195,8 @@ class ZaitiViewModel(application: Application) : AndroidViewModel(application) {
                 draftTitle = "",
                 draftOcrText = "",
                 draftNote = "",
+                draftAiHint = "",
+                draftAiExplanation = "",
                 statusMessage = null
             )
         }
@@ -272,6 +302,111 @@ class ZaitiViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(draftNote = note) }
     }
 
+    fun updateDraftAiHint(hint: String) {
+        _uiState.update { it.copy(draftAiHint = hint) }
+    }
+
+    fun updateDraftAiExplanation(explanation: String) {
+        _uiState.update { it.copy(draftAiExplanation = explanation) }
+    }
+
+    fun analyzeDraftWithAi() {
+        val state = _uiState.value
+        val clean = state.erasedBitmap ?: return
+        val orig = state.warpedBitmap
+        if (state.geminiApiKey.isBlank()) {
+            _uiState.update { it.copy(statusMessage = "請先點右上角「AI 設定」填入 Gemini API Key") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAiLoading = true, statusMessage = "Gemini AI 正在精準讀題與撰寫詳解…") }
+            val result = GeminiClient.analyzeQuestion(
+                apiKey = state.geminiApiKey,
+                model = state.geminiModel,
+                cleanBitmap = clean,
+                originalBitmap = orig
+            )
+            result.onSuccess { ai ->
+                _uiState.update {
+                    it.copy(
+                        isAiLoading = false,
+                        draftTitle = ai.title,
+                        draftSubject = ai.subject,
+                        draftOcrText = ai.questionText.ifBlank { it.draftOcrText },
+                        draftAiHint = ai.hint,
+                        draftAiExplanation = ai.explanation,
+                        statusMessage = "AI 讀題與詳解已完成"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAiLoading = false,
+                        statusMessage = err.message ?: "AI 解析失敗，請稍後再試"
+                    )
+                }
+            }
+        }
+    }
+
+    fun analyzeSavedQuestionWithAi(item: QuestionItem, onUpdated: (QuestionItem) -> Unit) {
+        val state = _uiState.value
+        if (state.geminiApiKey.isBlank()) {
+            _uiState.update { it.copy(statusMessage = "請先點右上角「AI 設定」填入 Gemini API Key") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAiLoading = true, statusMessage = "Gemini AI 正在重新讀題與解析…") }
+            val (cleanBmp, origBmp) = withContext(Dispatchers.IO) {
+                val c = runCatching { BitmapFactory.decodeFile(item.cleanImagePath) }.getOrNull()
+                val o = runCatching { BitmapFactory.decodeFile(item.originalImagePath) }.getOrNull()
+                c to o
+            }
+            if (cleanBmp == null) {
+                origBmp?.recycle()
+                _uiState.update { it.copy(isAiLoading = false, statusMessage = "找不到題目圖片檔案") }
+                return@launch
+            }
+            val result = try {
+                GeminiClient.analyzeQuestion(
+                    apiKey = state.geminiApiKey,
+                    model = state.geminiModel,
+                    cleanBitmap = cleanBmp,
+                    originalBitmap = origBmp
+                )
+            } finally {
+                cleanBmp.recycle()
+                origBmp?.recycle()
+            }
+            result.onSuccess { ai ->
+                val updatedList = repository.updateQuestionAi(
+                    id = item.id,
+                    subject = ai.subject,
+                    title = ai.title,
+                    ocrText = ai.questionText,
+                    aiHint = ai.hint,
+                    aiExplanation = ai.explanation
+                )
+                val updatedItem = updatedList.find { it.id == item.id }
+                _uiState.update {
+                    it.copy(
+                        questions = updatedList,
+                        isAiLoading = false,
+                        statusMessage = "已更新 AI 讀題與詳解"
+                    )
+                }
+                if (updatedItem != null) onUpdated(updatedItem)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isAiLoading = false,
+                        statusMessage = err.message ?: "AI 解析失敗，請稍後再試"
+                    )
+                }
+            }
+        }
+    }
+
     fun saveDraftQuestion() {
         val state = _uiState.value
         val clean = state.erasedBitmap ?: return
@@ -283,6 +418,8 @@ class ZaitiViewModel(application: Application) : AndroidViewModel(application) {
                 title = state.draftTitle,
                 ocrText = state.draftOcrText,
                 noteText = state.draftNote,
+                aiHint = state.draftAiHint,
+                aiExplanation = state.draftAiExplanation,
                 cleanBitmap = clean,
                 originalBitmap = orig
             )
@@ -297,6 +434,8 @@ class ZaitiViewModel(application: Application) : AndroidViewModel(application) {
                     draftTitle = "",
                     draftOcrText = "",
                     draftNote = "",
+                    draftAiHint = "",
+                    draftAiExplanation = "",
                     isProcessing = false,
                     statusMessage = "已收錄至錯題本"
                 )
