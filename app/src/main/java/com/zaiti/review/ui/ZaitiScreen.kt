@@ -9,7 +9,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -42,11 +44,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RotateRight
@@ -1411,158 +1417,317 @@ private fun QuestionDetailDialog(
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var showOriginal by remember { mutableStateOf(false) }
-    AlertDialog(
+    var showImageSection by remember(item.id) { mutableStateOf(false) }
+    var showOriginal by remember(item.id) { mutableStateOf(false) }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = ZaitiColors.CardBg,
-        title = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ZaitiColors.PaperBg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Top bar
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ZaitiColors.CardBg)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "返回",
+                        tint = ZaitiColors.InkPrimary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .background(ZaitiColors.MujiRedSoft, RoundedCornerShape(3.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = item.subject.label,
+                        color = ZaitiColors.MujiRed,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "${item.subject.label} · ${item.title}",
+                    text = item.title,
                     color = ZaitiColors.InkPrimary,
                     fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onDelete) {
                     Icon(
-                        Icons.Outlined.DeleteOutline,
+                        imageVector = Icons.Outlined.DeleteOutline,
                         contentDescription = "刪除",
                         tint = ZaitiColors.InkMuted
                     )
                 }
             }
-        },
-        text = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(ZaitiColors.Hairline)
+            )
+
+            // Main scrollable body: Section 1 (Question Text) -> Section 2 (AI Explanation) -> Bottom (Collapsible Image)
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                val detailFile = File(if (showOriginal) item.originalImagePath else item.cleanImagePath)
-                Box(
+                // Part 1: 文字分析出的題目
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
-                        .background(ZaitiColors.PaperBg, RoundedCornerShape(3.dp))
-                        .clickable { onZoomFile(detailFile) }
-                ) {
-                    AsyncImage(
-                        model = detailFile,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                            .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(3.dp))
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    ) {
-                        Text("點擊放大", color = Color.White, fontSize = 10.sp)
-                    }
-                }
-                OutlinedButton(
-                    onClick = { showOriginal = !showOriginal },
-                    shape = RoundedCornerShape(3.dp),
-                    modifier = Modifier.fillMaxWidth()
+                        .background(ZaitiColors.CardBg, RoundedCornerShape(4.dp))
+                        .border(1.dp, ZaitiColors.Hairline, RoundedCornerShape(4.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = if (showOriginal) "顯示：空白還原題" else "顯示：原圖手寫批改",
+                        text = "一、文字分析題目",
                         color = ZaitiColors.MujiRed,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.5.sp
+                    )
+                    Text(
+                        text = item.ocrText.ifBlank { "尚未辨識到題目文字，可點擊下方「用 AI 讀題與解析」自動補齊。" },
+                        color = if (item.ocrText.isNotBlank()) ZaitiColors.InkPrimary else ZaitiColors.InkMuted,
+                        fontSize = 15.sp,
+                        lineHeight = 24.sp
                     )
                 }
-                OutlinedButton(
-                    onClick = onAnalyzeWithAi,
-                    enabled = !isAiLoading,
-                    shape = RoundedCornerShape(3.dp),
-                    border = BorderStroke(1.dp, ZaitiColors.MujiRed),
-                    modifier = Modifier.fillMaxWidth()
+
+                // Part 2: AI 詳答
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ZaitiColors.CardBg, RoundedCornerShape(4.dp))
+                        .border(1.dp, ZaitiColors.Hairline, RoundedCornerShape(4.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (isAiLoading) {
-                        CircularProgressIndicator(
-                            color = ZaitiColors.MujiRed,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("AI 讀題與解析中…", color = ZaitiColors.MujiRed, fontSize = 12.sp)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = ZaitiColors.MujiRed,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = when {
-                                !hasAiKey -> "設定 Gemini Key 啟用 AI 讀題與詳解"
-                                item.aiExplanation.isNotBlank() -> "重新用 AI 讀題與解析"
-                                else -> "AI 精準讀題・產生提示與詳解"
-                            },
-                            color = ZaitiColors.MujiRed,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-                if (item.aiHint.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(ZaitiColors.MujiRedSoft, RoundedCornerShape(3.dp))
-                            .padding(8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "💡 解題提示：${item.aiHint}",
-                            color = ZaitiColors.MujiRed,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-                if (item.aiExplanation.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(ZaitiColors.PaperBg, RoundedCornerShape(3.dp))
-                            .padding(10.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "✨ AI 分步詳解與錯因",
-                                color = ZaitiColors.MujiRed,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = ZaitiColors.MujiRed,
+                                modifier = Modifier.size(15.dp)
                             )
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = item.aiExplanation,
-                                color = ZaitiColors.InkPrimary,
+                                text = "二、AI 詳答",
+                                color = ZaitiColors.MujiRed,
                                 fontSize = 12.sp,
-                                lineHeight = 18.sp
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.5.sp
+                            )
+                        }
+                        TextButton(
+                            onClick = onAnalyzeWithAi,
+                            enabled = !isAiLoading,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            if (isAiLoading) {
+                                CircularProgressIndicator(
+                                    color = ZaitiColors.MujiRed,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("解析中…", color = ZaitiColors.MujiRed, fontSize = 11.sp)
+                            } else {
+                                Text(
+                                    text = when {
+                                        !hasAiKey -> "設定 AI Key"
+                                        item.aiExplanation.isNotBlank() -> "重新解析"
+                                        else -> "產生 AI 詳答"
+                                    },
+                                    color = ZaitiColors.MujiRed,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+
+                    if (item.aiHint.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(ZaitiColors.MujiRedSoft, RoundedCornerShape(3.dp))
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = "💡 解題提示：${item.aiHint}",
+                                color = ZaitiColors.MujiRed,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp
+                            )
+                        }
+                    }
+
+                    if (item.aiExplanation.isNotBlank()) {
+                        Text(
+                            text = item.aiExplanation,
+                            color = ZaitiColors.InkPrimary,
+                            fontSize = 14.sp,
+                            lineHeight = 23.sp
+                        )
+                    } else {
+                        OutlinedButton(
+                            onClick = onAnalyzeWithAi,
+                            enabled = !isAiLoading,
+                            shape = RoundedCornerShape(3.dp),
+                            border = BorderStroke(1.dp, ZaitiColors.MujiRed),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = ZaitiColors.MujiRed,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (hasAiKey) "立即用 AI 精準讀題與產生詳答" else "設定 Gemini Key 啟用 AI 詳答",
+                                color = ZaitiColors.MujiRed,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    if (item.noteText.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(ZaitiColors.PaperBg, RoundedCornerShape(3.dp))
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = "個人筆記：${item.noteText}",
+                                color = ZaitiColors.InkSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp
                             )
                         }
                     }
                 }
-                if (item.noteText.isNotBlank()) {
-                    Text("筆記：${item.noteText}", color = ZaitiColors.InkPrimary, fontSize = 12.sp)
+
+                // Bottom: 題目圖片（初始隱藏，點開再顯示）
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ZaitiColors.CardBg, RoundedCornerShape(4.dp))
+                        .border(1.dp, ZaitiColors.Hairline, RoundedCornerShape(4.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showImageSection = !showImageSection }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Image,
+                                contentDescription = null,
+                                tint = ZaitiColors.InkSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (showImageSection) "收合題目圖片" else "顯示題目圖片（空白題 / 原圖）",
+                                color = ZaitiColors.InkPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showImageSection) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = null,
+                            tint = ZaitiColors.InkSecondary
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showImageSection,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val detailFile = File(if (showOriginal) item.originalImagePath else item.cleanImagePath)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(260.dp)
+                                    .background(ZaitiColors.PaperBg, RoundedCornerShape(3.dp))
+                                    .clickable { onZoomFile(detailFile) }
+                            ) {
+                                AsyncImage(
+                                    model = detailFile,
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp)
+                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("點擊放大", color = Color.White, fontSize = 11.sp)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { showOriginal = !showOriginal },
+                                shape = RoundedCornerShape(3.dp),
+                                border = BorderStroke(1.dp, ZaitiColors.Hairline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (showOriginal) "切換為：空白還原題" else "切換為：原圖手寫批改",
+                                    color = ZaitiColors.MujiRed,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
                 }
-                if (item.ocrText.isNotBlank()) {
-                    Text("辨識題目文字：\n${item.ocrText}", color = ZaitiColors.InkSecondary, fontSize = 11.sp)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("關閉", color = ZaitiColors.MujiRed)
+
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
-    )
+    }
 }
 
 @Composable
